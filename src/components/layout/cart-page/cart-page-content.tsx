@@ -23,6 +23,7 @@ import {
   CartQuantityControl,
   CartSummaryRow,
 } from "./atoms";
+import { CartPurchaseBlockModal } from "./cart-purchase-block-modal";
 
 function EmptyCartBagIcon() {
   return (
@@ -96,14 +97,17 @@ function TrashIcon() {
 const EMPTY_ZIP_RANGES: readonly ZipRange[] = [];
 
 type CartPageContentProps = {
+  /** Mínimo configurado pelo WordPress para o benefício de frete grátis. */
   freeShippingMinimumCents?: number | null;
+  /** Faixas de CEP elegíveis ao benefício. */
   freeShippingZipRanges?: readonly ZipRange[];
 };
 
+/** Carrinho com revalidação de preço e estoque antes de seguir ao checkout. */
 export function CartPageContent({
   freeShippingMinimumCents = null,
   freeShippingZipRanges = EMPTY_ZIP_RANGES,
-}: CartPageContentProps) {
+}: Readonly<CartPageContentProps>) {
   const router = useRouter();
   const items = useCartStore((state) => state.items);
   const decreaseItem = useCartStore((state) => state.decreaseItem);
@@ -122,7 +126,7 @@ export function CartPageContent({
   );
   const { isPricing } = useCartPricing();
   const stockValidation = useCartStockValidation({ validateOnMount: true });
-	const { isB2bPurchaseBlocked } = useAuthSession();
+  const { b2b, isB2bPurchaseBlocked } = useAuthSession();
 
   const [couponInput, setCouponInput] = useState("");
   const [couponStatus, setCouponStatus] = useState<"idle" | "applying" | "applied" | "invalid">(
@@ -130,6 +134,7 @@ export function CartPageContent({
   );
   const [couponMessage, setCouponMessage] = useState<string | null>(null);
   const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
+  const [showPurchaseBlockModal, setShowPurchaseBlockModal] = useState(false);
 
   const handleCouponRevalidation = useCallback(
     ({ removed, code }: { removed: boolean; reason?: string; code: string | null }) => {
@@ -173,10 +178,10 @@ export function CartPageContent({
   }
 
   async function handleCheckout() {
-		if (isB2bPurchaseBlocked) {
-			setCheckoutMessage("Sua empresa ainda não está apta para comprar. Revise o cadastro empresarial.");
-			return;
-		}
+    if (isB2bPurchaseBlocked) {
+      setShowPurchaseBlockModal(true);
+      return;
+    }
     if (stockValidation.isValidating || isPricing) return;
 
     if (pricingRequiresConfirmation) {
@@ -484,7 +489,7 @@ export function CartPageContent({
             <button
               type="button"
               className="mt-6 inline-flex h-14 w-full items-center justify-center gap-2 rounded-full bg-brand-yellow text-base font-black uppercase tracking-[-0.3125px] text-brand-dark transition enabled:cursor-pointer enabled:hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
-				disabled={stockValidation.isValidating || isPricing || pricingRequiresConfirmation || isB2bPurchaseBlocked}
+              disabled={stockValidation.isValidating || isPricing || pricingRequiresConfirmation}
               onClick={() => void handleCheckout()}
             >
               {stockValidation.isValidating
@@ -504,6 +509,15 @@ export function CartPageContent({
           </aside>
         </div>
       </section>
+      <CartPurchaseBlockModal
+        context={b2b}
+        onClose={() => setShowPurchaseBlockModal(false)}
+        onReview={(path) => {
+          setShowPurchaseBlockModal(false);
+          router.push(path);
+        }}
+        open={showPurchaseBlockModal}
+      />
     </main>
   );
 }

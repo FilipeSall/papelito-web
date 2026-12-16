@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCartStore } from "@/features/cart";
 import { useCheckoutStore } from "@/features/checkout";
 import { buildCartItem } from "../../../../test/factories/cart";
+import { buildSession } from "../../../../test/factories/session";
 import { server } from "../../../../test/msw/server";
 import { renderWithProviders } from "../../../../test/utils/render-with-providers";
 import { CartPageContent } from "./cart-page-content";
@@ -38,6 +39,78 @@ describe("CartPageContent stock validation", () => {
       pricing: null,
       pricingError: null,
     });
+  });
+
+  it("explains pending registration in a modal instead of disabling checkout", async () => {
+    useCartStore.setState({ items: [buildCartItem({ id: "1", quantity: 1 })] });
+    const user = userEvent.setup();
+    renderWithProviders(<CartPageContent />, {
+      session: buildSession({
+        b2b: {
+          hasCustomerContext: true,
+          canPurchase: false,
+          onboardingStatus: "pending",
+          companyStatus: "onboarding",
+          membershipStatus: "pending_company_approval",
+          purchaseBlockReason: "company_pending_review",
+        },
+      }),
+    });
+
+    const checkoutButton = await screen.findByRole("button", { name: /finalizar compra/i });
+    await waitFor(() => expect(checkoutButton).toBeEnabled());
+    await user.click(checkoutButton);
+
+    const modal = screen.getByRole("dialog");
+    expect(modal).toHaveTextContent(/aprovação/i);
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(useCartStore.getState().items).toHaveLength(1);
+    await user.click(within(modal).getByRole("button", { name: /revisar cadastro/i }));
+    expect(pushMock).toHaveBeenCalledWith("/perfil/empresa");
+  });
+
+  it("lets a blocked buyer close the notice and keep shopping", async () => {
+    useCartStore.setState({ items: [buildCartItem({ id: "1", quantity: 1 })] });
+    const user = userEvent.setup();
+    renderWithProviders(<CartPageContent />, {
+      session: buildSession({
+        b2b: {
+          hasCustomerContext: true,
+          canPurchase: false,
+          purchaseBlockReason: "fiscal_address_incomplete",
+        },
+      }),
+    });
+    const checkoutButton = await screen.findByRole("button", { name: /finalizar compra/i });
+    await waitFor(() => expect(checkoutButton).toBeEnabled());
+    await user.click(checkoutButton);
+    const modal = screen.getByRole("dialog");
+    expect(modal).toHaveTextContent(/endereço fiscal/i);
+    await user.click(within(modal).getByRole("button", { name: /voltar ao carrinho/i }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(checkoutButton).toHaveFocus();
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(useCartStore.getState().items).toHaveLength(1);
+  });
+
+  it("sends incomplete onboarding to the completion form from the notice", async () => {
+    useCartStore.setState({ items: [buildCartItem({ id: "1", quantity: 1 })] });
+    const user = userEvent.setup();
+    renderWithProviders(<CartPageContent />, {
+      session: buildSession({
+        b2b: {
+          hasCustomerContext: true,
+          canPurchase: false,
+          onboardingStatus: "incomplete",
+          purchaseBlockReason: "company_missing",
+        },
+      }),
+    });
+    const checkoutButton = await screen.findByRole("button", { name: /finalizar compra/i });
+    await waitFor(() => expect(checkoutButton).toBeEnabled());
+    await user.click(checkoutButton);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /revisar cadastro/i }));
+    expect(pushMock).toHaveBeenCalledWith("/cadastro/completar?callbackUrl=%2Fcarrinho");
   });
 
   it("never reuses a shipping option persisted by a previous checkout", async () => {
